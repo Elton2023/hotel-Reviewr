@@ -1,71 +1,148 @@
-# Hotel Reviewr
+# Hotel Reviewer – Spring Cloud Microservices
 
-A microservices-based backend system that lets hotel owners get their hotels rated and reviewed by customers. Built with Spring Boot and Spring Cloud, demonstrating a real distributed-systems architecture: service discovery, centralized configuration, an API gateway, and inter-service communication.
+[![CI](https://github.com/Elton2023/hotel-Reviewr/actions/workflows/ci.yml/badge.svg)](https://github.com/Elton2023/hotel-Reviewr/actions/workflows/ci.yml)
+![Java](https://img.shields.io/badge/Java-17-blue)
+![Spring Cloud](https://img.shields.io/badge/Spring%20Cloud-2021.0-brightgreen)
 
-> Status: work in progress. Core microservices architecture is functional; some features are still being built out.
+A microservices backend where users rate and review hotels. Six Spring Boot services cover service discovery,
+centralised configuration, an API gateway, inter-service calls with a circuit breaker, and **three different
+databases** (MySQL, PostgreSQL, MongoDB), one per service. The whole system starts with one Docker Compose command.
 
 ## Architecture
 
-This project is composed of 5 independent Spring Boot microservices:
+```mermaid
+flowchart LR
+    client([Client]) --> gw[API Gateway<br/>:8084]
 
-| Service | Responsibility | Database |
-|---------|------------------|----------|
-| **serviceRegistry** | Eureka service discovery — lets services find each other | — |
-| **ConfigServer** | Centralized configuration management (Spring Cloud Config) | — |
-| **HotelGateWay** | API Gateway — single entry point routing requests to services (Spring Cloud Gateway) | — |
-| **HotelService** | Manages hotel data | MySQL |
-| **UserService** | Manages user data, communicates with other services via Feign | MySQL |
-| **rating** | Manages hotel ratings/reviews | MongoDB |
+    subgraph infra [Infrastructure]
+        reg[Service Registry<br/>Eureka :8761]
+        cfg[Config Server<br/>:8085]
+    end
 
-Services register with Eureka on startup, pull their configuration from the Config Server, and communicate with each other through Feign clients — with the Gateway acting as the single public-facing entry point.
+    gw -- /users/** --> us[User Service<br/>:8081]
+    gw -- /hotels/** --> hs[Hotel Service<br/>:8082]
+    gw -- /ratings/** --> rs[Rating Service<br/>:8083]
 
-## Tech Stack
+    us -- Feign + circuit breaker --> rs
+    us -- Feign --> hs
 
-- **Language:** Java
-- **Framework:** Spring Boot, Spring Cloud
-- **Service Discovery:** Netflix Eureka
-- **Configuration:** Spring Cloud Config Server (config sourced from a separate repo: [micro-configuration-servicez](https://github.com/Elton2023/micro-configuration-servicez))
-- **API Gateway:** Spring Cloud Gateway (WebFlux-based)
-- **Inter-service communication:** OpenFeign
-- **Databases:** MySQL (Hotel/User services), MongoDB (Rating service) — polyglot persistence
-- **Build Tool:** Maven
+    us --- mysql[(MySQL)]
+    hs --- pg[(PostgreSQL)]
+    rs --- mongo[(MongoDB)]
 
-## Getting Started
-
-### Prerequisites
-
-- Java JDK
-- Maven
-- MySQL and MongoDB running locally or accessible remotely
-- Each microservice needs its own database set up per its configuration
-
-### Startup Order
-
-Microservices must be started in this order so each can register and pull config correctly:
-
-1. **serviceRegistry** (Eureka server)
-2. **ConfigServer**
-3. **HotelGateWay** (API Gateway)
-4. **HotelService**, **UserService**, **rating** (can start in any order once the above are running)
-
-For each service:
-```bash
-cd HotelReview/<service-name>
-./mvnw spring-boot:run
+    gw -. register / discover .-> reg
+    us -. register .-> reg
+    hs -. register .-> reg
+    rs -. register .-> reg
+    cfg -. shared config .-> us & hs & rs & gw
 ```
 
-## What I Learned Building This
+| Service | Port | Responsibility | Storage |
+| --- | --- | --- | --- |
+| `service-registry` | 8761 | Eureka server: services register here and find each other by name | – |
+| `config-server` | 8085 | Spring Cloud Config: shared settings for all services | files in `config-server/src/main/resources/config` |
+| `api-gateway` | 8084 | Spring Cloud Gateway: single entry point, load-balanced routing via Eureka | – |
+| `user-service` | 8081 | Users; aggregates each user's ratings and the rated hotels | MySQL |
+| `hotel-service` | 8082 | Hotels | PostgreSQL |
+| `rating-service` | 8083 | Ratings (1–5) and feedback | MongoDB |
 
-This project was built to get hands-on with microservices architecture beyond a single monolithic app — including service discovery with Eureka, centralized externalized configuration with Spring Cloud Config, routing through an API Gateway, synchronous inter-service communication with Feign, and working with two different databases (MySQL and MongoDB) across services in the same system.
+**Fault tolerance:** `GET /users/{id}` calls the Rating and Hotel services through OpenFeign inside a
+Resilience4j circuit breaker. If they are down, the user is still returned (with an empty ratings list)
+instead of the request failing, and the breaker's state is visible at `/actuator/health`.
 
-## Future Improvements
+## Tech stack
 
-- [ ] Add authentication/authorization across the gateway
-- [ ] Add centralized logging/tracing (e.g. Sleuth/Zipkin) for observability across services
-- [ ] Containerize each service with Docker and add docker-compose for one-command startup
-- [ ] Add circuit breaker / resilience patterns (e.g. Resilience4j) for inter-service calls
-- [ ] Complete remaining in-progress features
+Java 17 · Spring Boot 2.7 · Spring Cloud 2021 (Eureka, Config, Gateway, OpenFeign, Circuit Breaker / Resilience4j) ·
+Spring Data JPA & MongoDB · MySQL · PostgreSQL · MongoDB · JUnit 5 · Mockito · MockMvc · Docker Compose · GitHub Actions
 
-## License
+## Run it
 
-MIT (or update to whatever you prefer)
+### With Docker (one command)
+
+```bash
+git clone https://github.com/Elton2023/hotel-Reviewr.git
+cd hotel-Reviewr
+docker compose up --build
+```
+
+Give it a minute for services to register, then:
+
+- API gateway: http://localhost:8084
+- Eureka dashboard (see registered services): http://localhost:8761
+
+### Try it
+
+```bash
+# Create a hotel and a user
+curl -X POST localhost:8084/hotels -H "Content-Type: application/json" \
+  -d '{"name":"Sea View","location":"Goa","about":"Beachfront hotel"}'
+curl -X POST localhost:8084/users -H "Content-Type: application/json" \
+  -d '{"name":"Jane","email":"jane@example.com","about":"Traveller"}'
+
+# Rate the hotel (use the ids returned above)
+curl -X POST localhost:8084/ratings -H "Content-Type: application/json" \
+  -d '{"userId":"<userId>","hotelId":"<hotelId>","rating":5,"feedback":"Great stay"}'
+
+# Get the user with their ratings and hotel details (data from all three services)
+curl localhost:8084/users/<userId>
+```
+
+### Without Docker
+
+Requires Java 17, MySQL, PostgreSQL and MongoDB running locally (defaults: `root/root`, `postgres/postgres`, no auth).
+Start the services in this order, each in its own terminal:
+
+```bash
+./mvnw -pl service-registry spring-boot:run
+./mvnw -pl config-server spring-boot:run
+./mvnw -pl api-gateway spring-boot:run
+./mvnw -pl hotel-service spring-boot:run
+./mvnw -pl user-service spring-boot:run
+./mvnw -pl rating-service spring-boot:run
+```
+
+Connection settings can be overridden with environment variables (`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`,
+`MONGO_URI`, `EUREKA_URL`, `CONFIG_SERVER_URL`).
+
+### Tests
+
+```bash
+./mvnw verify
+```
+
+Service-layer unit tests (Mockito), controller tests (MockMvc), a JPA test on H2, and a circuit-breaker test
+that checks the User Service still answers when the Rating Service is down.
+
+## API (through the gateway)
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| POST | `/users` | Create a user |
+| GET | `/users` · `/users/{id}` | List users / get a user **with ratings and hotels** |
+| PUT · DELETE | `/users/{id}` | Update / delete a user |
+| POST | `/hotels` | Create a hotel |
+| GET | `/hotels` · `/hotels/{id}` | List hotels / get one |
+| GET | `/staff` | Demo endpoint on the hotel service |
+| POST | `/ratings` | Rate a hotel (1–5) |
+| GET | `/ratings` · `/ratings/{id}` | List ratings / get one |
+| GET | `/ratings/users/{userId}` · `/ratings/hotels/{hotelId}` | Ratings by user / by hotel |
+| PUT · DELETE | `/ratings/{id}` | Update / delete a rating |
+
+## Project structure
+
+```
+├── service-registry/   Eureka server
+├── config-server/      Spring Cloud Config server (+ shared config files)
+├── api-gateway/        Spring Cloud Gateway
+├── user-service/       Users, Feign clients, circuit breaker (MySQL)
+├── hotel-service/      Hotels (PostgreSQL)
+├── rating-service/     Ratings (MongoDB)
+├── docker-compose.yml  Whole system incl. databases
+└── Dockerfile          Shared multi-stage build (MODULE build arg)
+```
+
+## Possible next steps
+
+- JWT authentication at the gateway
+- Distributed tracing (Micrometer Tracing + Zipkin)
+- Asynchronous events between services (Kafka) instead of synchronous calls

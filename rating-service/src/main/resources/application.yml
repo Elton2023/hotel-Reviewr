@@ -1,0 +1,18 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: RATING-SERVICE
+  config:
+    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8085}
+  data:
+    mongodb:
+      uri: ${MONGO_URI:mongodb://localhost:27017/rating_service}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
