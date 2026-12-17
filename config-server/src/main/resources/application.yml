@@ -1,0 +1,25 @@
+server:
+  port: 8085
+
+spring:
+  application:
+    name: CONFIG-SERVER
+  profiles:
+    # "native" serves the shared config from src/main/resources/config.
+    # Switch to the "git" profile and set CONFIG_GIT_URI to serve config from a Git repository instead.
+    active: ${CONFIG_PROFILE:native}
+  cloud:
+    config:
+      server:
+        native:
+          search-locations: classpath:/config
+        git:
+          uri: ${CONFIG_GIT_URI:https://github.com/Elton2023/micro-configuration-servicez}
+          clone-on-start: true
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
